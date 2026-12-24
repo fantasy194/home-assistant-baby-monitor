@@ -3,13 +3,14 @@ from __future__ import annotations
 import base64
 import json
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 import httpx
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .models import AIConfig, AIProviderName, VisionLabel
+from .vision import VisionOptions, use_chinese
 
 OPENAI_DEFAULT_MODEL = "gpt-5.6-luna"
 GEMINI_DEFAULT_MODEL = "gemini-3.1-flash-lite"
@@ -92,6 +93,8 @@ class VisionProvider(ABC):
 
 
 class _HTTPProvider(VisionProvider):
+    timeout: float = 45
+
     def __init__(self, client: httpx.AsyncClient | None = None) -> None:
         self._injected_client = client
 
@@ -100,7 +103,9 @@ class _HTTPProvider(VisionProvider):
             if self._injected_client is not None:
                 response = await self._injected_client.request(method, url, **kwargs)
             else:
-                async with httpx.AsyncClient(timeout=httpx.Timeout(45, connect=8), follow_redirects=False) as client:
+                async with httpx.AsyncClient(
+                    timeout=httpx.Timeout(self.timeout, connect=8), follow_redirects=False
+                ) as client:
                     response = await client.request(method, url, **kwargs)
             response.raise_for_status()
             return response
@@ -277,6 +282,69 @@ class OpenAICompatibleProvider(_HTTPProvider):
         await self._request("GET", f"{self.base_url}/models", headers=self._headers)
 
 
+class _Detection(BaseModel):
+    """Only ask the local model for the three values consumed by sleep tracking."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    baby_present: bool
+    state: Literal["awake", "asleep", "uncertain"]
+    confidence: float = Field(ge=0, le=1)
+
+    def as_label(self) -> VisionLabel:
+        state = self.state if self.baby_present else "uncertain"
+        captions = {
+            "absent": ("No baby detected", "未检测到宝宝"),
+            "uncertain": ("State uncertain", "暂时无法判断"),
+            "asleep": ("Appears asleep", "看起来已入睡"),
+            "awake": ("Appears awake", "看起来醒着"),
+        }
+        description = captions[state if self.baby_present else "absent"][int(use_chinese())]
+        return VisionLabel(
+            baby_present=self.baby_present,
+            state=state,
+            confidence=self.confidence,
+            description=description,
+        )
+
+
+class NativeOllamaProvider(OpenAICompatibleProvider):
+    """Use Ollama's constrained decoding without a cloud fallback or an intermediate proxy."""
+
+    def __init__(self, *args: Any, options: VisionOptions, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.base_url = self.base_url.removesuffix("/v1")
+        self.timeout = options.timeout
+        self.max_tokens = options.max_tokens
+
+    async def label(self, image: bytes, mime_type: str, detail: str) -> VisionLabel:
+        prompt = (
+            "Look for a baby in this crib. Bedding and toys are not babies. "
+            "If no baby is visible, set baby_present=false and state=uncertain. "
+            "If the face is obscured or the evidence is ambiguous, choose uncertain. "
+            "Use awake or asleep only with clear visible evidence. "
+            "Return JSON with baby_present, state and confidence (number from 0 to 1)."
+        )
+        payload = {
+            "model": self.model,
+            "stream": False,
+            "think": False,
+            "format": _Detection.model_json_schema(),
+            "options": {"temperature": 0, "num_predict": self.max_tokens},
+            "messages": [{"role": "user", "content": prompt, "images": [base64.b64encode(image).decode("ascii")]}],
+        }
+        response = await self._request("POST", f"{self.base_url}/api/chat", headers=self._headers, json=payload)
+        try:
+            data = response.json()
+            if not isinstance(data, dict) or data.get("done") is not True or data.get("done_reason") == "length":
+                raise ProviderError("Ollama did not complete the detection")
+            return _Detection.model_validate_json(data["message"]["content"]).as_label()
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ProviderError("Ollama returned an invalid detection") from exc
+
+    async def probe(self) -> None:
+        await self._request("POST", f"{self.base_url}/api/show", headers=self._headers, json={"model": self.model})
+
+
 def build_provider(
     config: AIConfig,
     api_key: str | None,
@@ -293,5 +361,8 @@ def build_provider(
             raise ProviderError("Gemini API key is not configured")
         return GeminiInteractionsProvider(api_key, config.model, config.base_url, **kwargs)
     if config.provider == AIProviderName.OLLAMA:
+        options = VisionOptions.load()
+        if options.native_ollama:
+            return NativeOllamaProvider(api_key, config.model, config.base_url, options=options, **kwargs)
         return OpenAICompatibleProvider(api_key, config.model, config.base_url, **kwargs)
     raise ProviderError("image labeling is disabled")

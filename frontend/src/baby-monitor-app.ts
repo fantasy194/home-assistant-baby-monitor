@@ -101,7 +101,7 @@ export class BabyMonitorApp extends LitElement {
   @state() private language: Language = preferredLanguage();
   @state() private page: AppPage = 'dashboard';
   @state() private loading = true;
-  @state() private fatalError: { title: string; body: string } | null = null;
+  @state() private fatalError: { title: TranslationKey; body: TranslationKey } | null = null;
   @state() private inlineError = '';
   @state() private toast: Toast | null = null;
   @state() private onboarding = false;
@@ -151,6 +151,7 @@ export class BabyMonitorApp extends LitElement {
 
   connectedCallback(): void {
     super.connectedCallback();
+    this.updateDocumentLanguage();
     void this.load();
   }
 
@@ -184,8 +185,8 @@ export class BabyMonitorApp extends LitElement {
     } catch (error) {
       const forbidden = error instanceof ApiError && (error.status === 401 || error.status === 403);
       this.fatalError = forbidden
-        ? { title: this.t('forbiddenTitle'), body: this.t('forbiddenBody') }
-        : { title: this.t('loadErrorTitle'), body: this.t('loadError') };
+        ? { title: 'forbiddenTitle', body: 'forbiddenBody' }
+        : { title: 'loadErrorTitle', body: 'loadError' };
     } finally {
       this.loading = false;
     }
@@ -278,8 +279,14 @@ export class BabyMonitorApp extends LitElement {
     this.refreshingData = false;
   }
 
+  private errorMessage(error: unknown, fallback: TranslationKey): string {
+    const detail = error instanceof Error ? error.message : '';
+    if (this.language !== 'zh-CN') return detail || this.t(fallback);
+    return detail ? `${this.t(fallback)}（详情：${detail}）` : this.t(fallback);
+  }
+
   private historyError(error: unknown): string {
-    return error instanceof Error && error.message ? error.message : this.t('historyLoadError');
+    return this.errorMessage(error, 'historyLoadError');
   }
 
   private async loadMoreHistory(kind: HistoryKind): Promise<void> {
@@ -324,8 +331,14 @@ export class BabyMonitorApp extends LitElement {
     }
   }
 
+  private updateDocumentLanguage(): void {
+    document.documentElement.lang = this.language;
+    document.title = `${this.t('brand')} ${this.t('brandSuffix')}`;
+  }
+
   private setLanguage(language: Language): void {
     this.language = language;
+    this.updateDocumentLanguage();
     localStorage.setItem('baby-monitor-language', language);
   }
 
@@ -504,7 +517,7 @@ export class BabyMonitorApp extends LitElement {
         await this.loadOperationalData(true);
       }
     } catch (caught) {
-      this.inlineError = caught instanceof Error ? caught.message : this.t('saveError');
+      this.inlineError = this.errorMessage(caught, 'saveError');
     } finally {
       this.saving = false;
     }
@@ -521,11 +534,11 @@ export class BabyMonitorApp extends LitElement {
     this.tests = { ...this.tests, [kind]: { busy: true } };
     try {
       const result = await api.testSettings(kind, this.draft);
-      this.tests = { ...this.tests, [kind]: { busy: false, ok: result.ok, message: result.message } };
+      this.tests = { ...this.tests, [kind]: { busy: false, ok: result.ok, message: this.language === 'zh-CN' && result.message ? `${this.t(result.ok ? 'testSuccess' : 'testFailed')}（详情：${result.message}）` : result.message } };
     } catch (error) {
       this.tests = {
         ...this.tests,
-        [kind]: { busy: false, ok: false, message: error instanceof Error ? error.message : this.t('testFailed') },
+        [kind]: { busy: false, ok: false, message: this.errorMessage(error, 'testFailed') },
       };
     }
   }
@@ -538,7 +551,7 @@ export class BabyMonitorApp extends LitElement {
       this.frames = [frame, ...this.frames.filter((item) => item.id !== frame.id)];
       return frame;
     } catch (error) {
-      this.showToast(error instanceof Error ? error.message : this.t('liveUnavailable'), 'error');
+      this.showToast(this.errorMessage(error, 'liveUnavailable'), 'error');
       return null;
     } finally {
       this.cameraBusy = '';
@@ -558,7 +571,7 @@ export class BabyMonitorApp extends LitElement {
       this.frames = [labeled, ...this.frames.filter((item) => item.id !== labeled.id)];
       this.showToast(this.t('imageLabeled'));
     } catch (error) {
-      this.showToast(error instanceof Error ? error.message : this.t('testFailed'), 'error');
+      this.showToast(this.errorMessage(error, 'testFailed'), 'error');
     } finally {
       this.cameraBusy = '';
     }
@@ -577,7 +590,7 @@ export class BabyMonitorApp extends LitElement {
       }
       await this.loadOperationalData(false);
     } catch (error) {
-      this.showToast(error instanceof Error ? error.message : this.t('saveError'), 'error');
+      this.showToast(this.errorMessage(error, 'saveError'), 'error');
     } finally {
       this.sleepBusy = '';
     }
@@ -602,7 +615,7 @@ export class BabyMonitorApp extends LitElement {
       this.showToast(this.t('sleepAdded'));
       await this.loadOperationalData(false);
     } catch (error) {
-      this.inlineError = error instanceof Error ? error.message : this.t('saveError');
+      this.inlineError = this.errorMessage(error, 'saveError');
     } finally {
       this.sleepBusy = '';
     }
@@ -642,7 +655,7 @@ export class BabyMonitorApp extends LitElement {
       this.downloadHistoryExport(item);
       this.showToast(this.t('historyExportReady'));
     } catch (error) {
-      this.inlineError = error instanceof Error ? error.message : this.t('historyTransferFailed');
+      this.inlineError = this.errorMessage(error, 'historyTransferFailed');
     } finally {
       this.transferBusy = '';
     }
@@ -655,7 +668,7 @@ export class BabyMonitorApp extends LitElement {
       this.historyTransfer = await api.cancelHistoryExport();
       this.showToast(this.t('historyTransferCancelled'));
     } catch (error) {
-      this.inlineError = error instanceof Error ? error.message : this.t('historyTransferFailed');
+      this.inlineError = this.errorMessage(error, 'historyTransferFailed');
     } finally {
       this.transferBusy = '';
     }
@@ -679,7 +692,7 @@ export class BabyMonitorApp extends LitElement {
       this.showToast(this.t('historyRetired'));
       await this.loadOperationalData(false);
     } catch (error) {
-      this.inlineError = error instanceof Error ? error.message : this.t('historyTransferFailed');
+      this.inlineError = this.errorMessage(error, 'historyTransferFailed');
     } finally {
       this.transferBusy = '';
     }
@@ -705,7 +718,7 @@ export class BabyMonitorApp extends LitElement {
       this.showToast(this.t(result.idempotent ? 'historyAlreadyImported' : 'historyImportComplete'));
       await this.loadOperationalData(false);
     } catch (error) {
-      this.inlineError = error instanceof Error ? error.message : this.t('historyTransferFailed');
+      this.inlineError = this.errorMessage(error, 'historyTransferFailed');
     } finally {
       this.transferBusy = '';
     }
@@ -738,8 +751,9 @@ export class BabyMonitorApp extends LitElement {
   private renderLanguageToggle(): TemplateResult {
     return html`
       <div class="language-toggle" role="group" aria-label=${this.t('language')}>
-        <button class=${this.language === 'es' ? 'active' : ''} @click=${() => this.setLanguage('es')} aria-pressed=${this.language === 'es'}>ES</button>
-        <button class=${this.language === 'en' ? 'active' : ''} @click=${() => this.setLanguage('en')} aria-pressed=${this.language === 'en'}>EN</button>
+        <button class=${this.language === 'zh-CN' ? 'active' : ''} @click=${() => this.setLanguage('zh-CN')} aria-label=${this.t('chinese')} aria-pressed=${this.language === 'zh-CN'}>中文</button>
+        <button aria-label=${this.t('spanish')} class=${this.language === 'es' ? 'active' : ''} @click=${() => this.setLanguage('es')} aria-pressed=${this.language === 'es'}>ES</button>
+        <button aria-label=${this.t('english')} class=${this.language === 'en' ? 'active' : ''} @click=${() => this.setLanguage('en')} aria-pressed=${this.language === 'en'}>EN</button>
       </div>
     `;
   }
@@ -754,7 +768,7 @@ export class BabyMonitorApp extends LitElement {
           <span class="brand-mark">${icon('baby', 22)}</span>
           <span><strong>${this.t('brand')}</strong><small>${this.t('brandSuffix')}</small></span>
         </a>
-        <nav class="primary-nav" aria-label="Primary">
+        <nav class="primary-nav" aria-label=${this.t('navigation')}>
           ${nav.map(([page, label, itemIcon]) => html`
             <button class=${this.page === page ? 'active' : ''} @click=${() => this.setPage(page)} aria-current=${this.page === page ? 'page' : nothing}>
               ${icon(itemIcon, 18)}<span>${this.t(label)}</span>
@@ -794,8 +808,9 @@ export class BabyMonitorApp extends LitElement {
     return html`
       <main class="center-state" id="main">
         <div class="state-orbit error-orbit">!</div>
-        <h1>${this.fatalError?.title}</h1>
-        <p>${this.fatalError?.body}</p>
+        <h1>${this.fatalError ? this.t(this.fatalError.title) : ''}</h1>
+        <p>${this.fatalError ? this.t(this.fatalError.body) : ''}</p>
+        ${this.renderLanguageToggle()}
         <button class="button primary" @click=${() => this.load()}>${icon('refresh', 18)} ${this.t('retry')}</button>
       </main>
     `;
@@ -912,7 +927,7 @@ export class BabyMonitorApp extends LitElement {
                   `}
             </div>
             <div class="scene-stats">
-              <div><span>${this.t('sleepToday')}</span><strong>${formatDuration(this.summary.sleepTodayMinutes)}</strong></div>
+              <div><span>${this.t('sleepToday')}</span><strong>${formatDuration(this.summary.sleepTodayMinutes, this.language)}</strong></div>
               <div><span>${this.t('nextRest')}</span><strong>${this.summary.prediction.nextSleepAt ? formatClock(this.summary.prediction.nextSleepAt, this.language) : this.t('noPrediction')}</strong></div>
             </div>
           </article>
@@ -967,7 +982,7 @@ export class BabyMonitorApp extends LitElement {
             ? html`<img src=${imageUrl} alt=${this.t('imageAlt')} @error=${() => { if (this.liveView) { this.liveView = false; this.showToast(this.t('liveUnavailable'), 'error'); } }}>`
             : html`<div class="camera-placeholder">${icon('camera', 34)}<span>${this.t('cameraRefreshing')}</span></div>`}
           <div class="camera-overlay">
-            <span class=${this.liveView ? 'live-badge active' : 'live-badge'}>${this.liveView ? html`<i></i> LIVE` : this.t('snapshot')}</span>
+            <span class=${this.liveView ? 'live-badge active' : 'live-badge'}>${this.liveView ? html`<i></i> ${this.t('live')}` : this.t('snapshot')}</span>
             ${frame ? html`<small>${formatRelative(frame.capturedAt, this.language)}</small>` : nothing}
           </div>
         </div>
@@ -1015,7 +1030,7 @@ export class BabyMonitorApp extends LitElement {
           ${sleeps.map((event) => {
             const left = percent(new Date(event.startedAt).getTime());
             const right = percent(new Date(event.endedAt ?? now).getTime());
-            return html`<i class="sleep-band" style=${`left:${left}%;width:${Math.max(1.5, right - left)}%`} title=${`${this.t(event.kind === 'night' ? 'nightSleep' : 'nap')} · ${sleepDuration(event.startedAt, event.endedAt)}`}></i>`;
+            return html`<i class="sleep-band" style=${`left:${left}%;width:${Math.max(1.5, right - left)}%`} title=${`${this.t(event.kind === 'night' ? 'nightSleep' : 'nap')} · ${sleepDuration(event.startedAt, event.endedAt, this.language)}`}></i>`;
           })}
           ${cries.map((event) => html`<i class="cry-mark" style=${`left:${percent(new Date(event.detectedAt).getTime())}%`} title=${`${this.t('cryActive')} · ${formatClock(event.detectedAt, this.language)}`}></i>`)}
           ${frames.map((frame) => html`<i class="frame-mark" style=${`left:${percent(new Date(frame.capturedAt).getTime())}%`} title=${`${this.t('snapshot')} · ${formatClock(frame.capturedAt, this.language)}`}></i>`)}
@@ -1047,7 +1062,7 @@ export class BabyMonitorApp extends LitElement {
     const today = localDateKey(new Date());
     const model = buildRhythmModel(this.sleepEvents, this.rhythmDate, this.rhythmMode);
     const selectedDate = this.rhythmDateValue(this.rhythmDate);
-    const locale = this.language === 'es' ? 'es-ES' : 'en-GB';
+    const locale = this.language === 'zh-CN' ? 'zh-CN' : this.language === 'es' ? 'es-ES' : 'en-GB';
     const titleDate = new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long' }).format(selectedDate);
     const coreDate = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric' }).format(selectedDate);
     const dayKeys = this.rhythmDayKeys();
@@ -1092,7 +1107,7 @@ export class BabyMonitorApp extends LitElement {
         </div>
 
         <div class="rhythm-orbit-wrap">
-          <div class="rhythm-orbit" aria-label=${this.t('rhythmRecordedSleep', { duration: formatDuration(model.totalMinutes) })}>
+          <div class="rhythm-orbit" aria-label=${this.t('rhythmRecordedSleep', { duration: formatDuration(model.totalMinutes, this.language) })}>
             <svg class="rhythm-ring" viewBox="0 0 320 320" aria-hidden="true">
               <circle class="rhythm-ring-track" cx="160" cy="160" r="122"></circle>
               <circle class="rhythm-ring-inner" cx="160" cy="160" r="82"></circle>
@@ -1107,7 +1122,7 @@ export class BabyMonitorApp extends LitElement {
             ${model.segments.map((segment) => {
               const position = rhythmMarkerPosition(segment);
               const label = this.t(segment.event.kind === 'night' ? 'nightSleep' : 'nap');
-              const detail = `${label} · ${formatClock(segment.start.toISOString(), this.language)}–${formatClock(segment.end.toISOString(), this.language)} · ${formatDuration(segment.minutes)}`;
+              const detail = `${label} · ${formatClock(segment.start.toISOString(), this.language)}–${formatClock(segment.end.toISOString(), this.language)} · ${formatDuration(segment.minutes, this.language)}`;
               return html`
                 <span class=${`rhythm-marker ${segment.event.kind === 'night' ? 'night-sleep' : 'nap'}`} style=${`--x:${position.x}%;--y:${position.y}%`} title=${detail} aria-label=${detail}>
                   ${icon('moon', 15)}
@@ -1128,14 +1143,14 @@ export class BabyMonitorApp extends LitElement {
         </div>
 
         <div class="rhythm-summary">
-          <div class="rhythm-total"><span>${icon('moon', 20)}</span><div><small>${this.t('rhythmTotal')}</small><strong>${model.totalMinutes ? formatDuration(model.totalMinutes) : this.t('rhythmNoSleep')}</strong></div><b>${model.segments.length}</b></div>
+          <div class="rhythm-total"><span>${icon('moon', 20)}</span><div><small>${this.t('rhythmTotal')}</small><strong>${model.totalMinutes ? formatDuration(model.totalMinutes, this.language) : this.t('rhythmNoSleep')}</strong></div><b>${model.segments.length}</b></div>
           <div class="rhythm-duration-track" aria-hidden="true">
             ${model.segments.map((segment) => html`<i class=${segment.event.kind === 'night' ? 'night-sleep' : 'nap'} style=${`--width:${model.totalMinutes ? Math.max(4, segment.minutes / model.totalMinutes * 100) : 0}%`}></i>`)}
           </div>
           <div class="rhythm-stats">
-            <div><span>${this.t('rhythmNaps')}</span><strong>${napCount} · ${formatDuration(model.napMinutes)}</strong></div>
-            <div><span>${this.t('rhythmNightPeriods')}</span><strong>${nightCount} · ${formatDuration(model.nightMinutes)}</strong></div>
-            <div><span>${this.t('rhythmAverageNap')}</span><strong>${formatDuration(averageNap)}</strong></div>
+            <div><span>${this.t('rhythmNaps')}</span><strong>${napCount} · ${formatDuration(model.napMinutes, this.language)}</strong></div>
+            <div><span>${this.t('rhythmNightPeriods')}</span><strong>${nightCount} · ${formatDuration(model.nightMinutes, this.language)}</strong></div>
+            <div><span>${this.t('rhythmAverageNap')}</span><strong>${formatDuration(averageNap, this.language)}</strong></div>
           </div>
         </div>
         ${!model.segments.length ? html`<p class="rhythm-empty">${this.t('rhythmEmptyHint')}</p>` : nothing}
@@ -1149,7 +1164,7 @@ export class BabyMonitorApp extends LitElement {
       <article class="moment-row">
         <span class=${`moment-symbol ${event.endedAt ? '' : 'active'}`}>${icon(event.endedAt ? 'moon' : 'waves', 17)}</span>
         <div class="moment-main"><strong>${this.t(event.kind === 'night' ? 'nightSleep' : event.kind === 'nap' ? 'nap' : 'unknownType')}</strong><small>${formatDateTime(event.startedAt, this.language)} · ${this.t('location')}: ${event.locationId}${event.notes ? ` · ${event.notes}` : ''}</small></div>
-        <div class="moment-meta"><strong>${sleepDuration(event.startedAt, event.endedAt)}</strong><small>${event.endedAt ? this.t(event.source === 'vision' ? 'vision' : event.source === 'import' ? 'imported' : event.source === 'automatic' ? 'automatic' : 'manual') : this.t('ongoing')}</small></div>
+        <div class="moment-meta"><strong>${sleepDuration(event.startedAt, event.endedAt, this.language)}</strong><small>${event.endedAt ? this.t(event.source === 'vision' ? 'vision' : event.source === 'import' ? 'imported' : event.source === 'automatic' ? 'automatic' : 'manual') : this.t('ongoing')}</small></div>
       </article>
     `)}</div>`;
   }
@@ -1321,7 +1336,7 @@ export class BabyMonitorApp extends LitElement {
         ${this.cameraSource === 'entity'
           ? html`<div class="field"><span>${this.t('cameraEntity')}</span>${this.renderSinglePicker(this.entities.camera, this.draft.camera.entityId, this.t('noCamera'), (id) => this.updateDraft((draft) => { draft.camera.entityId = id; }))}</div>`
           : html`<label class="field"><span>${this.t('cameraStream')}</span><input type="password" autocomplete="new-password" .value=${this.draft.camera.streamUrl ?? ''} placeholder=${this.t('streamPlaceholder')} @input=${(event: Event) => this.setSecretValue('camera_stream_url', inputValue(event))}>${this.renderSecretNote(this.draft.camera.streamUrlConfigured, 'camera_stream_url')}</label>`}
-        <label class="field range-field"><span><b>${this.t('captureInterval')}</b><output>${Math.round(this.draft.camera.captureIntervalSeconds / 60)} min</output></span><input type="range" min="1" max="60" step="1" .value=${String(Math.round(this.draft.camera.captureIntervalSeconds / 60))} @input=${(event: Event) => this.updateDraft((draft) => { draft.camera.captureIntervalSeconds = Number(inputValue(event)) * 60; })}></label>
+        <label class="field range-field"><span><b>${this.t('captureInterval')}</b><output>${formatDuration(this.draft.camera.captureIntervalSeconds / 60, this.language)}</output></span><input type="range" min="1" max="60" step="1" .value=${String(Math.round(this.draft.camera.captureIntervalSeconds / 60))} @input=${(event: Event) => this.updateDraft((draft) => { draft.camera.captureIntervalSeconds = Number(inputValue(event)) * 60; })}></label>
         ${this.renderTestButton('camera')}
       ` : nothing}
       ${this.draft.camera.streamUrlConfigured && (!this.draft.camera.enabled || this.cameraSource !== 'stream') ? html`

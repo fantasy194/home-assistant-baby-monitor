@@ -1,4 +1,5 @@
 import type { Language } from './types';
+import { zhCN } from './zh-CN';
 
 const en = {
   brand: 'Baby Monitor',
@@ -12,6 +13,8 @@ const en = {
   language: 'Language',
   english: 'English',
   spanish: 'Español',
+  chinese: '简体中文',
+  navigation: 'Navigation',
   loading: 'Listening to the nursery…',
   retry: 'Try again',
   dismiss: 'Dismiss',
@@ -330,6 +333,7 @@ const en = {
 } as const;
 
 export type TranslationKey = keyof typeof en;
+export const translationKeys = Object.keys(en) as TranslationKey[];
 
 const es: Record<TranslationKey, string> = {
   brand: 'Monitor del bebé',
@@ -343,6 +347,8 @@ const es: Record<TranslationKey, string> = {
   language: 'Idioma',
   english: 'English',
   spanish: 'Español',
+  chinese: '简体中文',
+  navigation: 'Navegación',
   loading: 'Escuchando la habitación…',
   retry: 'Reintentar',
   dismiss: 'Cerrar',
@@ -660,7 +666,7 @@ const es: Record<TranslationKey, string> = {
   emptyEntities: 'No se encontraron entidades disponibles.',
 };
 
-const translations: Record<Language, Record<TranslationKey, string>> = { en, es };
+const translations: Record<Language, Record<TranslationKey, string>> = { en, es, 'zh-CN': zhCN };
 
 export function translate(language: Language, key: TranslationKey, values: Record<string, string | number> = {}): string {
   let output = translations[language][key] ?? translations.en[key];
@@ -670,8 +676,9 @@ export function translate(language: Language, key: TranslationKey, values: Recor
 
 export function preferredLanguage(): Language {
   const stored = localStorage.getItem('baby-monitor-language');
-  if (stored === 'en' || stored === 'es') return stored;
-  return navigator.language.toLowerCase().startsWith('es') ? 'es' : 'en';
+  if (stored === 'en' || stored === 'es' || stored === 'zh-CN') return stored;
+  const language = navigator.language.toLowerCase();
+  return language.startsWith('zh') ? 'zh-CN' : language.startsWith('es') ? 'es' : 'en';
 }
 
 export function formatClock(value: string | null, language: Language): string {
@@ -704,19 +711,25 @@ export function formatRelative(value: string | null, language: Language, now = n
   return new Intl.RelativeTimeFormat(language, { numeric: 'auto' }).format(Math.round(seconds / divisor), unit);
 }
 
-export function formatDuration(minutes: number): string {
+export function formatDuration(minutes: number, language: Language = 'en'): string {
   const safeMinutes = Math.max(0, Math.round(minutes));
+  if (language === 'zh-CN') {
+    if (safeMinutes < 60) return `${safeMinutes} 分钟`;
+    const hours = Math.floor(safeMinutes / 60);
+    const rest = safeMinutes % 60;
+    return rest ? `${hours} 小时 ${rest} 分钟` : `${hours} 小时`;
+  }
   if (safeMinutes < 60) return `${safeMinutes} min`;
   const hours = Math.floor(safeMinutes / 60);
   const rest = safeMinutes % 60;
   return rest ? `${hours} h ${rest} min` : `${hours} h`;
 }
 
-export function sleepDuration(start: string, end: string | null): string {
+export function sleepDuration(start: string, end: string | null, language: Language = 'en'): string {
   const startDate = new Date(start);
   const endDate = end ? new Date(end) : new Date();
   if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) return '—';
-  return formatDuration((endDate.getTime() - startDate.getTime()) / 60_000);
+  return formatDuration((endDate.getTime() - startDate.getTime()) / 60_000, language);
 }
 
 export function formatBytes(bytes: number, language: Language): string {

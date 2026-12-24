@@ -1,0 +1,8 @@
+**
+!baby_monitor/
+!baby_monitor/src/
+!baby_monitor/src/baby_monitor/
+!baby_monitor/src/baby_monitor/*.py
+!frontend/
+!frontend/dist/
+!frontend/dist/**

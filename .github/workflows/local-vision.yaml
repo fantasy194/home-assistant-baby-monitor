@@ -1,0 +1,75 @@
+name: Test and publish local vision
+on:
+  push:
+    branches: [local-vision-zh]
+    paths:
+      - 'baby_monitor/src/**'
+      - 'frontend/**'
+      - 'tests/**'
+      - 'deploy/BabyMonitor.Dockerfile*'
+      - '.github/workflows/local-vision.yaml'
+      - 'uv.lock'
+      - 'pyproject.toml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990
+        with:
+          version: "0.11.28"
+      - name: Check the pinned release dependencies and run FFmpeg integration tests
+        env:
+          PYTHONPATH: baby_monitor/src:.
+        run: |
+          test "$(git hash-object uv.lock)" = 4565491fa9cf0c62d3e9dc8b05ab487302d840da
+          test "$(git hash-object pyproject.toml)" = 12c89b170fdda64dd2c708c51f8de5a055cbb721
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          uv sync --locked --extra dev --no-install-project --python 3.13
+          uv run --no-sync ruff check .
+          uv run --no-sync pytest -q
+  publish:
+    needs: verify
+    if: github.repository == 'fantasy194/home-assistant-baby-monitor'
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      IMAGE: ghcr.io/fantasy194/home-assistant-baby-monitor
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: "24.18.0"
+      - name: Test and build translated UI
+        working-directory: frontend
+        run: |
+          npm ci --ignore-scripts --no-audit
+          npm test
+          npm run build
+      - name: Build and smoke-test actual production image
+        run: |
+          docker build -f deploy/BabyMonitor.Dockerfile --build-arg BUILD_REVISION="$GITHUB_SHA" -t "$IMAGE:$GITHUB_SHA" .
+          docker run --rm --network none --entrypoint python "$IMAGE:$GITHUB_SHA" -c '
+          import pathlib
+          from baby_monitor.vision import VisionOptions
+          from baby_monitor.providers import NativeOllamaProvider
+          assert VisionOptions.load().snapshot_width is None
+          assert any("简体中文" in f.read_text() for f in pathlib.Path("/app/frontend-dist").rglob("*.js"))'
+      - name: Publish SHA tag
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$GITHUB_SHA"

@@ -43,6 +43,7 @@ from .security import EncryptedSecretStore
 from .services import CryAlertService, DashboardService, FrameService, ServiceError
 from .settings import SettingsError, SettingsRepository, SettingsService
 from .transfer import MAX_ARCHIVE_BYTES, HistoryTransferManager, TransferError
+from .vision import use_chinese
 
 API_PREFIX = "/api/v1"
 
@@ -250,17 +251,23 @@ def create_app(
             "database": database.ready(),
             "runtime": runtime,
             "background": workers.status(),
+            "last_inference": frames.last_inference,
         }
 
     @app.get("/login", response_class=HTMLResponse)
-    async def login_form() -> HTMLResponse:
+    async def login_form(request: Request) -> HTMLResponse:
         if runtime != "standalone":
             raise HTTPException(404)
+        zh = use_chinese(request.headers.get("accept-language", ""))
+        lang, title, label, action = (
+            ("zh-CN", "宝宝监护器", "管理员令牌", "登录") if zh else ("en", "Baby Monitor", "Admin token", "Sign in")
+        )
         return HTMLResponse(
-            """<!doctype html><html><head><meta name="viewport" content="width=device-width">
-            <title>Baby Monitor login</title></head><body><main><h1>Baby Monitor</h1>
-            <form method="post"><label>Admin token <input name="token" type="password" required
-            autocomplete="current-password"></label><button type="submit">Sign in</button></form>
+            f"""<!doctype html><html lang="{lang}"><head><meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>{title} · {action}</title></head><body><main><h1>{title}</h1>
+            <form method="post"><label>{label} <input name="token" type="password" required
+            autocomplete="current-password"></label><button type="submit">{action}</button></form>
             </main></body></html>""",
             headers={"Cache-Control": "no-store"},
         )
@@ -278,7 +285,9 @@ def create_app(
         login_failures[peer] = recent_failures
         if len(recent_failures) >= 5:
             return HTMLResponse(
-                "Too many failed sign-in attempts. Try again later.",
+                "登录失败次数过多，请稍后再试。"
+                if use_chinese(request.headers.get("accept-language", ""))
+                else "Too many failed sign-in attempts. Try again later.",
                 status_code=429,
                 headers={"Cache-Control": "no-store", "Retry-After": "300"},
             )
@@ -287,7 +296,9 @@ def create_app(
         if not expected or not hmac.compare_digest(token, expected):
             recent_failures.append(now)
             return HTMLResponse(
-                "Invalid administrator token.",
+                "管理员令牌无效。"
+                if use_chinese(request.headers.get("accept-language", ""))
+                else "Invalid administrator token.",
                 status_code=401,
                 headers={"Cache-Control": "no-store"},
             )
@@ -468,7 +479,9 @@ def create_app(
                     stream_url = incoming.get("camera_stream_url") or settings.get_secret(SecretName.CAMERA_STREAM_URL)
                     if not stream_url:
                         return {"ok": False, "message": "No camera entity or private stream URL is configured."}
-                    await snapshot_from_stream(stream_url)
+                    await snapshot_from_stream(
+                        stream_url, max_width=frames.vision.snapshot_width, max_height=frames.vision.snapshot_height
+                    )
             elif kind == "cry":
                 if candidate.cry.mode == CryMode.DISABLED:
                     return {"ok": True, "message": "Cry detection is disabled."}
@@ -494,8 +507,8 @@ def create_app(
                     return {"ok": True, "message": "Notifications are disabled."}
                 service = candidate.notifications.service.split(".", 1)[1]
                 payload: dict[str, Any] = {
-                    "title": "Baby Monitor test",
-                    "message": "The Baby Monitor notification connection works.",
+                    "title": "宝宝监护器测试" if use_chinese() else "Baby Monitor test",
+                    "message": "通知连接正常。" if use_chinese() else "The Baby Monitor notification connection works.",
                 }
                 if candidate.notifications.targets:
                     payload["target"] = candidate.notifications.targets

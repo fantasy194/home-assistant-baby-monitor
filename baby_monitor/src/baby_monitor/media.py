@@ -147,12 +147,16 @@ def _ffmpeg_binary() -> str:
 def _subprocess_env() -> dict[str, str]:
     """Give ffmpeg no application credentials or inherited debug settings."""
 
-    return {
+    env = {
         "HOME": "/tmp",
         "LANG": "C",
         "LC_ALL": "C",
         "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
     }
+    # Winsock needs the Windows system directory even in a restricted environment.
+    if os.name == "nt" and "SYSTEMROOT" in os.environ:
+        env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+    return env
 
 
 def _input_args() -> list[str]:
@@ -225,16 +229,33 @@ class AudioWindowReader:
         self._process = None
 
 
-async def snapshot_from_stream(stream_url: str, deadline_seconds: float = 20.0) -> tuple[bytes, str]:
+def _scale_args(max_width: int | None, max_height: int | None) -> list[str]:
+    for value in (max_width, max_height):
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
+            raise ValueError("image dimensions must be positive integers or None")
+    if max_width is None and max_height is None:
+        return []
+    width = f"min(iw\\,{max_width})" if max_width is not None else "iw"
+    height = f"min(ih\\,{max_height})" if max_height is not None else "ih"
+    return ["-vf", f"scale=w={width}:h={height}:force_original_aspect_ratio=decrease"]
+
+
+async def snapshot_from_stream(
+    stream_url: str,
+    deadline_seconds: float = 20.0,
+    *,
+    max_width: int | None = None,
+    max_height: int | None = None,
+) -> tuple[bytes, str]:
     source = _ffconcat_source(stream_url)
+    scale_args = _scale_args(max_width, max_height)
     process = await asyncio.create_subprocess_exec(
         *_input_args(),
         "-map",
         "0:v:0",
         "-frames:v",
         "1",
-        "-vf",
-        "scale=w=1920:h=1080:force_original_aspect_ratio=decrease",
+        *scale_args,
         "-fs",
         str(25 * 1024 * 1024),
         "-f",
@@ -258,6 +279,63 @@ async def snapshot_from_stream(stream_url: str, deadline_seconds: float = 20.0) 
         raise MediaError("camera stream did not return a snapshot")
     if len(stdout) > 25 * 1024 * 1024:
         raise MediaError("camera snapshot exceeds 25 MB")
+    return stdout, "image/jpeg"
+
+
+async def resize_image_for_ai(
+    image: bytes,
+    mime_type: str,
+    *,
+    max_width: int | None = 480,
+    max_height: int | None = 360,
+    deadline_seconds: float = 20.0,
+) -> tuple[bytes, str]:
+    """Return an in-memory JPEG fitted to the requested bounds, without upscaling."""
+    scale_args = _scale_args(max_width, max_height)
+    if not scale_args:
+        return image, mime_type
+    if not image or len(image) > 25 * 1024 * 1024:
+        raise MediaError("image is empty or exceeds 25 MB")
+    process = await asyncio.create_subprocess_exec(
+        _ffmpeg_binary(),
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-protocol_whitelist",
+        "pipe",
+        "-i",
+        "pipe:0",
+        "-frames:v",
+        "1",
+        *scale_args,
+        "-fs",
+        str(25 * 1024 * 1024),
+        "-f",
+        "image2pipe",
+        "-vcodec",
+        "mjpeg",
+        "pipe:1",
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+        env=_subprocess_env(),
+    )
+    try:
+        async with asyncio.timeout(deadline_seconds):
+            stdout, _ = await process.communicate(input=image)
+    except TimeoutError as exc:
+        process.kill()
+        await process.wait()
+        raise MediaError("image resize timed out") from exc
+    except asyncio.CancelledError:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+        raise
+    if process.returncode != 0 or not stdout:
+        raise MediaError("image could not be resized")
+    if len(stdout) > 25 * 1024 * 1024:
+        raise MediaError("resized image exceeds 25 MB")
     return stdout, "image/jpeg"
 
 

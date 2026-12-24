@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import time as clock
 from contextlib import suppress
 from datetime import UTC, datetime, time, timedelta
 from statistics import median
@@ -9,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 from .database import Database, StorageError
 from .home_assistant import HomeAssistantClient, HomeAssistantError
-from .media import MediaError, snapshot_from_stream
+from .media import MediaError, resize_image_for_ai, snapshot_from_stream
 from .models import (
     AIProviderName,
     CryEvent,
@@ -23,6 +24,7 @@ from .models import (
 )
 from .providers import ProviderError, build_provider
 from .settings import SettingsService
+from .vision import VisionOptions, use_chinese
 
 
 class ServiceError(RuntimeError):
@@ -41,6 +43,8 @@ class FrameService:
         self.home_assistant = home_assistant
         self._capture_lock = asyncio.Lock()
         self._sleep_lock = asyncio.Lock()
+        self.vision = VisionOptions.load()
+        self.last_inference: dict[str, Any] | None = None
 
     async def capture(self, *, label: bool = True) -> FrameRecord:
         async with self._capture_lock:
@@ -50,11 +54,16 @@ class FrameService:
             try:
                 if config.camera.entity_id:
                     image, mime_type = await self.home_assistant.camera_snapshot(config.camera.entity_id)
+                    image, mime_type = await resize_image_for_ai(
+                        image, mime_type, max_width=self.vision.snapshot_width, max_height=self.vision.snapshot_height
+                    )
                 else:
                     stream_url = self.settings.get_secret(SecretName.CAMERA_STREAM_URL)
                     if not stream_url:
                         raise ServiceError("camera stream URL is not configured")
-                    image, mime_type = await snapshot_from_stream(stream_url)
+                    image, mime_type = await snapshot_from_stream(
+                        stream_url, max_width=self.vision.snapshot_width, max_height=self.vision.snapshot_height
+                    )
             except (HomeAssistantError, MediaError) as exc:
                 raise ServiceError(str(exc)) from exc
 
@@ -87,11 +96,27 @@ class FrameService:
             self.settings.get_secret(SecretName.AI_API_KEY),
         )
         image = await asyncio.to_thread(path.read_bytes)
-        label = await provider.label(image, frame.mime_type, config.detail)
+        started = clock.monotonic()
+        try:
+            scaled, mime_type = await resize_image_for_ai(
+                image, frame.mime_type, max_width=self.vision.ai_width, max_height=self.vision.ai_height
+            )
+            label = await provider.label(scaled, mime_type, config.detail)
+        except (MediaError, ProviderError, OSError) as exc:
+            # A failed detection must never become a negative finding or mask the saved photo.
+            self.last_inference = {"ok": False, "error": type(exc).__name__, "at": utc_now().isoformat()}
+            raise ProviderError("Image analysis failed") from exc
         updated = self.database.set_frame_label(frame_id, label, provider.name, provider.model)
         if updated is None:
             raise ServiceError("frame no longer exists")
         await self._reconcile_vision_sleep(frame_id)
+        self.last_inference = {
+            "ok": True,
+            "at": utc_now().isoformat(),
+            "elapsed_ms": round((clock.monotonic() - started) * 1000),
+            "input_bytes": len(scaled),
+            "frame_id": frame_id,
+        }
         return updated
 
     async def _reconcile_vision_sleep(self, frame_id: str) -> None:
@@ -128,7 +153,11 @@ class FrameService:
                             started_at=previous.captured_at,
                             kind=kind,
                             source="vision",
-                            notes="Started after two consecutive image labels.",
+                            notes=(
+                                "连续两张截图识别为入睡。"
+                                if use_chinese()
+                                else "Started after two consecutive image labels."
+                            ),
                             location_id=settings.baby.location_id,
                         )
                     )
@@ -294,8 +323,8 @@ class CryAlertService:
             return
         service = settings.notifications.service.split(".", 1)[1]
         payload: dict[str, Any] = {
-            "title": f"{settings.baby.name}: cry detected",
-            "message": "The baby monitor detected crying.",
+            "title": f"检测到哭声 · {settings.baby.name}" if use_chinese() else f"{settings.baby.name}: cry detected",
+            "message": "宝宝监护器检测到哭声。" if use_chinese() else "The baby monitor detected crying.",
             "data": {"tag": "baby-monitor-cry", "event_id": event.id},
         }
         if settings.notifications.targets:
