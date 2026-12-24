@@ -422,10 +422,18 @@ export const api = {
   async getHealth(): Promise<HealthStatus> {
     const data = asRecord(await request<unknown>('api/v1/health'));
     const background = asRecord(data.background);
+    const vision = asRecord(data.vision);
     return {
       ok: asBoolean(data.ok),
       database: asBoolean(data.database),
       runtime: asString(data.runtime),
+      vision: data.vision ? {
+        nativeOllama: asBoolean(vision.native_ollama),
+        snapshotWidth: asNumber(vision.snapshot_width),
+        snapshotHeight: asNumber(vision.snapshot_height),
+        aiWidth: asNumber(vision.ai_width),
+        aiHeight: asNumber(vision.ai_height),
+      } : undefined,
       background: {
         running: asBoolean(background.running),
         workers: asBooleanRecord(background.workers),

@@ -24,6 +24,19 @@ def test_zh_login_and_fallback(tmp_path: Path, monkeypatch):
         assert "令牌无效" in result.text
 
 
+def test_health_reports_active_vision_limits(tmp_path, monkeypatch):
+    monkeypatch.setenv("BABY_MONITOR_OLLAMA_NATIVE", "1")
+    monkeypatch.setenv("BABY_MONITOR_AI_WIDTH", "360")
+    with TestClient(create_app(data_dir=tmp_path, runtime="test", start_workers=False)) as client:
+        assert client.get("/api/v1/health").json()["vision"] == {
+            "native_ollama": True,
+            "snapshot_width": None,
+            "snapshot_height": None,
+            "ai_width": 360,
+            "ai_height": 360,
+        }
+
+
 def test_bounds_and_provider_opt_in(monkeypatch):
     cfg = AIConfig(provider="ollama", cloud_image_consent=True)
     assert type(build_provider(cfg, None)) is OpenAICompatibleProvider
@@ -34,6 +47,7 @@ def test_bounds_and_provider_opt_in(monkeypatch):
     assert VisionOptions.load().ai_width is None
     assert VisionOptions.load().snapshot_width == 640
     assert isinstance(build_provider(cfg, None), NativeOllamaProvider)
+    assert build_provider(cfg, None).model == "qwen3.5:2b"
     monkeypatch.setenv("BABY_MONITOR_OLLAMA_TIMEOUT", "-1")
     with pytest.raises(ValueError):
         VisionOptions.load()

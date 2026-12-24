@@ -791,9 +791,11 @@ input[type="range"] { width: 100%; height: 4px; border-radius: 999px; accent-col
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
 
 @media (max-width: 980px) {
-  .app-header { grid-template-columns: 1fr auto; padding: 0 20px; }
+  /* A filtered ancestor traps the fixed navigation over the language switcher. */
+  .app-header { grid-template-columns: 1fr auto; padding: 0 20px; background: var(--night); backdrop-filter: none; }
+  .language-toggle button { min-height: 34px; min-width: 34px; font-size: 12px; }
   .app-header .primary-nav { position: fixed; z-index: 80; right: 14px; bottom: 14px; left: 14px; justify-content: space-around; padding: 6px; background: rgba(21, 27, 43, 0.95); backdrop-filter: blur(20px); box-shadow: 0 12px 40px rgba(0,0,0,.42); }
-  .primary-nav button { flex: 1; justify-content: center; }
+  .primary-nav button { flex: 1 1 auto; justify-content: center; padding: 0 6px; }
   .privacy-chip { display: none; }
   .health-banner { margin-bottom: -24px; }
   .now-grid { grid-template-columns: 1fr; }

@@ -456,7 +456,9 @@ export class BabyMonitorApp extends LitElement {
     }
     if (stage === 2 || stage === 'all') {
       if (settings.ai.provider !== 'disabled' && !settings.ai.model?.trim()) return this.t('requiredModel');
-      if (settings.ai.provider === 'local' && !settings.ai.baseUrl?.trim()) return this.t('requiredBaseUrl');
+      if (settings.ai.provider === 'local' && !settings.ai.baseUrl?.trim()) {
+        return this.t(this.health?.vision?.nativeOllama ? 'nativeOllamaUrl' : 'requiredBaseUrl');
+      }
       const newApiKey = Boolean(settings.ai.apiKey?.trim());
       const storedApiKey = settings.ai.apiKeyConfigured && !this.pendingSecretClears.includes('ai_api_key');
       const endpointChanged = this.aiEndpointChanged();
@@ -1389,14 +1391,34 @@ export class BabyMonitorApp extends LitElement {
     return compact ? html`<div class="compact-section subsection"><h3>${icon('heart', 18)} ${this.t('settingsNotifications')}</h3>${content}</div>` : this.renderSettingsCard('notifications', 'heart', 'settingsNotifications', 'settingsNotificationsHint', content);
   }
 
+  private renderVisionSizes(): TemplateResult | typeof nothing {
+    const vision = this.health?.vision;
+    if (!vision) return nothing;
+    const size = (width: number, height: number, fallback: TranslationKey) => width || height
+      ? this.t('sizeLimits', { width: width || '∞', height: height || '∞' })
+      : this.t(fallback);
+    const saved = size(vision.snapshotWidth, vision.snapshotHeight, 'sourceSize');
+    const ai = size(vision.aiWidth, vision.aiHeight, 'keepSize');
+    return html`<div class="field">
+      <span>${this.t('imageLimits')}</span>
+      <span>${this.t('savedAndAnalysis', { saved, ai })}</span>
+      <small>${this.t('deploymentSizes')}</small>
+    </div>`;
+  }
+
   private renderVisionSection(compact = false): TemplateResult {
-    const providerNames: Record<VisionProvider, TranslationKey> = { disabled: 'aiOff', gemini: 'gemini', openai: 'openai', local: 'localCompatible' };
+    const native = this.health?.vision?.nativeOllama === true;
+    const usingNative = native && this.draft.ai.provider === 'local';
+    const localModel = native ? 'qwen3.5:2b' : 'qwen2.5vl:3b';
+    const providerNames: Record<VisionProvider, TranslationKey> = {
+      disabled: 'aiOff', gemini: 'gemini', openai: 'openai', local: native ? 'nativeOllama' : 'localCompatible',
+    };
     const consentDestination = this.draft.ai.provider === 'local' && this.draft.ai.baseUrl
       ? this.draft.ai.baseUrl
       : this.t(providerNames[this.draft.ai.provider]);
     const content = html`
       <div class="field"><span>${this.t('aiProvider')}</span>${this.renderChoiceCards([
-        ['disabled', 'aiOff', 'moon'], ['gemini', 'gemini', 'sparkle'], ['openai', 'openai', 'sparkle'], ['local', 'localCompatible', 'lock'],
+        ['disabled', 'aiOff', 'moon'], ['gemini', 'gemini', 'sparkle'], ['openai', 'openai', 'sparkle'], ['local', providerNames.local, 'lock'],
       ], this.draft.ai.provider, (value) => {
         this.updateDraft((draft) => {
           const provider = value as VisionProvider;
@@ -1405,23 +1427,35 @@ export class BabyMonitorApp extends LitElement {
           if (provider !== 'local') draft.ai.baseUrl = null;
           if (provider !== previousProvider) {
             draft.ai.cloudImageConsent = false;
-            draft.ai.model = provider === 'gemini' ? 'gemini-3.1-flash-lite' : provider === 'openai' ? 'gpt-5.6-luna' : provider === 'local' ? 'qwen2.5vl:3b' : null;
+            draft.ai.model = provider === 'gemini' ? 'gemini-3.1-flash-lite' : provider === 'openai' ? 'gpt-5.6-luna' : provider === 'local' ? localModel : null;
           }
         });
       })}</div>
       ${this.draft.ai.provider !== 'disabled' ? html`
         <div class="field-grid two">
           <label class="field"><span>${this.t('model')}</span><input .value=${this.draft.ai.model ?? ''} placeholder=${this.t('modelPlaceholder')} @input=${(event: Event) => this.updateDraft((draft) => { draft.ai.model = inputValue(event) || null; })}></label>
-          <label class="field"><span>${this.t('imageDetail')}</span>${this.renderChoiceRow([
+          ${usingNative ? this.renderVisionSizes() : html`<label class="field"><span>${this.t('imageDetail')}</span>${this.renderChoiceRow([
             ['low', 'detailLow'], ['auto', 'detailAuto'], ['high', 'detailHigh'],
-          ], this.draft.ai.detail, (value) => this.updateDraft((draft) => { draft.ai.detail = value as AppSettings['ai']['detail']; }))}</label>
+          ], this.draft.ai.detail, (value) => this.updateDraft((draft) => { draft.ai.detail = value as AppSettings['ai']['detail']; }))}</label>`}
         </div>
-        ${this.draft.ai.provider === 'local' ? html`<label class="field"><span>${this.t('baseUrl')}</span><input type="url" .value=${this.draft.ai.baseUrl ?? ''} placeholder=${this.t('baseUrlPlaceholder')} @input=${(event: Event) => this.updateDraft((draft) => { const nextUrl = inputValue(event) || null; if (normalizeHttpBaseUrl(nextUrl) !== normalizeHttpBaseUrl(draft.ai.baseUrl)) draft.ai.cloudImageConsent = false; draft.ai.baseUrl = nextUrl; })}><small>${this.t('localProvider')}</small></label>` : nothing}
+        ${this.draft.ai.provider === 'local' ? html`<label class="field">
+          <span>${this.t('baseUrl')}</span>
+          <input type="url" .value=${this.draft.ai.baseUrl ?? ''} placeholder=${native ? 'http://ollama:11434' : this.t('baseUrlPlaceholder')}
+            @input=${(event: Event) => this.updateDraft((draft) => {
+              const nextUrl = inputValue(event) || null;
+              if (normalizeHttpBaseUrl(nextUrl) !== normalizeHttpBaseUrl(draft.ai.baseUrl)) draft.ai.cloudImageConsent = false;
+              draft.ai.baseUrl = nextUrl;
+            })}>
+          <small>${this.t(native ? 'nativeOllamaHint' : 'localProvider')}</small>
+        </label>` : nothing}
         <label class="field"><span>${this.t('apiKey')} ${this.draft.ai.provider === 'local' ? html`<em>${this.t('optional')}</em>` : nothing}</span><input type="password" autocomplete="new-password" .value=${this.draft.ai.apiKey ?? ''} placeholder=${this.t('apiKeyPlaceholder')} @input=${(event: Event) => this.setSecretValue('ai_api_key', inputValue(event))}>${this.renderSecretNote(this.draft.ai.apiKeyConfigured, 'ai_api_key')}</label>
         ${this.aiEndpointChanged() && !this.draft.ai.apiKey?.trim() && !this.pendingSecretClears.includes('ai_api_key') ? html`
           <div class="credential-warning" role="status">${icon('lock', 16)}<span>${this.t('aiCredentialChanged')}</span></div>
         ` : nothing}
-        <label class="consent-box"><input type="checkbox" .checked=${this.draft.ai.cloudImageConsent} @change=${(event: Event) => this.updateDraft((draft) => { draft.ai.cloudImageConsent = inputChecked(event); })}><span><strong>${this.t('cloudConsent', { provider: consentDestination })}</strong><small>${this.t(this.draft.ai.provider === 'local' ? 'compatibleConsentHint' : 'cloudConsentHint')}</small></span></label>
+        <label class="consent-box"><input type="checkbox" .checked=${this.draft.ai.cloudImageConsent} @change=${(event: Event) => this.updateDraft((draft) => { draft.ai.cloudImageConsent = inputChecked(event); })}><span>
+          <strong>${this.t('cloudConsent', { provider: consentDestination })}</strong>
+          ${usingNative ? nothing : html`<small>${this.t(this.draft.ai.provider === 'local' ? 'compatibleConsentHint' : 'cloudConsentHint')}</small>`}
+        </span></label>
         ${this.renderTestButton('vision')}
       ` : nothing}
       ${this.draft.ai.provider === 'disabled' && this.draft.ai.apiKeyConfigured ? html`

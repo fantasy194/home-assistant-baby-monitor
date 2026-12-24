@@ -288,6 +288,13 @@ export interface HealthStatus {
   ok: boolean;
   database: boolean;
   runtime: string;
+  vision?: {
+    nativeOllama: boolean;
+    snapshotWidth: number;
+    snapshotHeight: number;
+    aiWidth: number;
+    aiHeight: number;
+  };
   background: {
     running: boolean;
     workers: Record<string, boolean>;

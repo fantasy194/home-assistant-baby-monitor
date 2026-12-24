@@ -363,6 +363,8 @@ def build_provider(
     if config.provider == AIProviderName.OLLAMA:
         options = VisionOptions.load()
         if options.native_ollama:
-            return NativeOllamaProvider(api_key, config.model, config.base_url, options=options, **kwargs)
+            return NativeOllamaProvider(
+                api_key, config.model or "qwen3.5:2b", config.base_url, options=options, **kwargs
+            )
         return OpenAICompatibleProvider(api_key, config.model, config.base_url, **kwargs)
     raise ProviderError("image labeling is disabled")

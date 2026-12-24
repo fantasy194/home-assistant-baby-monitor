@@ -251,6 +251,13 @@ def create_app(
             "database": database.ready(),
             "runtime": runtime,
             "background": workers.status(),
+            "vision": {
+                "native_ollama": frames.vision.native_ollama,
+                "snapshot_width": frames.vision.snapshot_width,
+                "snapshot_height": frames.vision.snapshot_height,
+                "ai_width": frames.vision.ai_width,
+                "ai_height": frames.vision.ai_height,
+            },
             "last_inference": frames.last_inference,
         }
 

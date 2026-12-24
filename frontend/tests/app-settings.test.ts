@@ -7,11 +7,14 @@ import {
   cloneDefaultSettings,
   settingsToPayload,
   type AppSettings,
+  type HealthStatus,
   type HistoryTransferStatus,
   type SecretName,
 } from '../src/types';
 
 interface SettingsHarness {
+  health?: HealthStatus;
+  language: string;
   draft: AppSettings;
   settings: AppSettings;
   pendingSecretClears: SecretName[];
@@ -48,6 +51,31 @@ function renderSettings(template: TemplateResult): void {
 }
 
 describe('settings safety interactions', () => {
+  it('shows the native Ollama deployment limits in Chinese and preserves the consent step', () => {
+    const app = harness();
+    app.language = 'zh-CN';
+    app.health = {
+      ok: true, database: true, runtime: 'standalone',
+      background: { running: true, workers: {}, errors: {} },
+      vision: { nativeOllama: true, snapshotWidth: 0, snapshotHeight: 0, aiWidth: 480, aiHeight: 360 },
+    };
+    renderSettings(app.renderVisionSection(true));
+    buttonNamed('Ollama').click();
+    expect(app.draft.ai.model).toBe('qwen3.5:2b');
+    expect(app.draft.ai.cloudImageConsent).toBe(false);
+    expect(app.validationError(2)).toContain('Ollama');
+    app.draft.ai.baseUrl = 'http://ollama:11434';
+    renderSettings(app.renderVisionSection(true));
+    expect(document.body.textContent).toContain('原始分辨率');
+    expect(document.body.textContent).toContain('480 × 360');
+    expect(document.body.textContent).not.toContain('图像细节');
+    expect(document.body.textContent).not.toContain('兼容 OpenAI 的端点');
+    expect(app.validationError(2)).not.toBe('');
+    app.draft.ai.cloudImageConsent = true;
+    expect(app.validationError(2)).toBe('');
+    expect(settingsToPayload(app.draft).ai.provider).toBe('ollama');
+  });
+
   it('clears a local endpoint and cloud consent when the AI provider changes', () => {
     const settings = cloneDefaultSettings();
     settings.ai.provider = 'local';

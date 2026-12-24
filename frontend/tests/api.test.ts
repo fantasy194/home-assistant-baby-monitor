@@ -120,6 +120,7 @@ describe('ingress-safe URLs', () => {
       ok: true,
       database: true,
       runtime: 'standalone',
+      vision: { native_ollama: true, snapshot_width: null, snapshot_height: null, ai_width: 480, ai_height: 360 },
       background: {
         running: true,
         workers: { capture: true, cry: true },
@@ -130,6 +131,7 @@ describe('ingress-safe URLs', () => {
     try {
       const health = await api.getHealth();
       expect(health.runtime).toBe('standalone');
+      expect(health.vision).toEqual({ nativeOllama: true, snapshotWidth: 0, snapshotHeight: 0, aiWidth: 480, aiHeight: 360 });
       expect(health.background.errors).toEqual({ cry: 'HomeAssistantError' });
       expect(fetchMock.mock.calls[0][1]?.cache).toBe('no-store');
     } finally {
